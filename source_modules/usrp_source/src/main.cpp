@@ -138,15 +138,30 @@ public:
         selectedChan = chan;
         chanId = channels.keyId(chan);
 
+        // Get the master clock rate list
+        auto mcr = dev->get_master_clock_rate_range();
+
         // List samplerates
         samplerates.clear();
-        // Define valid samplerates
-        samplerates.define(512000, utils::formatFreq(512000), 512000);
-        for (int sr = 1000000; sr <= 61440000; sr += 1000000) {
-            samplerates.define(sr, utils::formatFreq(sr), sr);
+        if (mcr.size() == 1 && mcr[0].step() == 0.0 && mcr[0].start() < mcr[0].stop()) {
+            // Infinitely MCR device (B series), define list of common samplerates
+            samplerates.define(mcr[0].start(), utils::formatFreq(mcr[0].start()), mcr[0].start());
+            for (double f = 1e6; f <= 61.44e6; f += 1e6) {
+                samplerates.define(f, utils::formatFreq(f), f);
+            }
+            samplerates.define(mcr[0].stop(), utils::formatFreq(mcr[0].stop()), mcr[0].stop());
         }
-        samplerates.define(61440000, utils::formatFreq(61440000.0), 61440000.0);
-
+        else {
+            // Other USRP devices, leave MCR alone and enumerate valid rates
+            auto srList = dev->get_rx_rates(chanId);
+            for (const auto& l : srList) {
+                double step = (l.step() == 0.0) ? 100e3 : l.step();
+                for (double f = l.start(); f <= l.stop(); f += step) {
+                    samplerates.define(f, utils::formatFreq(f), f);
+                }
+            }
+        }
+        
         // List antennas
         antennas.clear();
         auto ants = dev->get_rx_antennas(chanId);
@@ -468,6 +483,7 @@ private:
                 uhd::rx_metadata_t meta;
                 void* ptr[] = { stream.writeBuf };
                 uhd::rx_streamer::buffs_type buffers(ptr, 1);
+                // TODO: Should pass `buffers` no?
                 int len = streamer->recv(stream.writeBuf, bufferSize, meta, 1.0);
                 if (len < 0) { break; }
                 if (len != bufferSize) {
